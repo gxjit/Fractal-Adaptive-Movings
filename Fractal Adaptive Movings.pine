@@ -1,0 +1,120 @@
+//@version=6
+// Copyright (c) 2025 Gurjit Singh
+// This source code is licensed under the Creative Commons Attribution-ShareAlike: https://creativecommons.org/licenses/by-sa/4.0/.
+
+indicator("Fractal Adaptive Movings", overlay = true, timeframe = "", timeframe_gaps = true)
+
+src = input(close, title="Source", inline="src")
+maType = input.string("ACMO", "Moving", inline="src",
+                      options=["ARSI", "ACMO", "VOLA", "FRMA"])
+
+len1 = input.int(5,  title="MA 1", inline="G1")
+len2 = input.int(8,  title="MA 2", inline="G1")
+len3 = input.int(13, title="MA 3", inline="G1")
+len4 = input.int(21, title="MA 4", inline="G2")
+len5 = input.int(34, title="MA 5", inline="G2")
+len6 = input.int(55, title="MA 6", inline="G2")
+
+numMAs = input.int(4, title="Number of Movings", minval=3, maxval=6, inline="OS")
+offset = input.int(0, title="Offset", inline="OS")
+useWilders = input.bool(false, title="Use Wilder's Smoothing (vs EMA)")
+
+bullishColor = input.color(color.rgb(176, 190, 197), title="Color: Bullish", inline="CF")
+bearishColor = input.color(color.rgb(141, 110, 99), title="Bearish", inline="CF")
+colorCont   = input.int(8, title=" Contrast", minval=5, maxval=15, inline="CF") // 8–12 Balanced depth
+
+normalize(src, len) =>
+    minVal = ta.lowest(src, len)
+    maxVal = ta.highest(src, len)
+    fullRange = maxVal - minVal
+    fullRange != 0 ? ((src - minVal) / fullRange) : 0.5 // 0 
+    
+adaptiveMA(src, len, alpha) =>
+    initSMA = ta.sma(src, len)
+    ma = initSMA
+    ma := alpha * src + (1 - alpha) * nz(ma[1], initSMA)
+
+clampAlpha(alpha) =>
+    math.max(0.01, math.min(alpha, 1))
+
+getAlphaBase(len) =>
+    useWilders ? (1 / len) : (2 / (len + 1))
+
+getAlphaNorm(len, adaptFactor) =>
+    base = getAlphaBase(len)
+    clampAlpha(base * normalize(adaptFactor, len))
+
+getAlpha(len, adaptFactor) =>
+    base = getAlphaBase(len)
+    clampAlpha(base * adaptFactor)
+
+// Adaptive CMO
+acmo(src, len) =>
+    cmo = math.abs(ta.cmo(src, len) / 100)
+    alpha = getAlpha(len, cmo)
+    adaptiveMA(src, len, alpha)
+
+// Adaptive RSI
+arsi(src, len) =>
+    rsi = math.abs(ta.rsi(src, len) - 50) / 50
+    alpha = getAlpha(len, rsi)
+    adaptiveMA(src, len, alpha)
+
+// Volume Adaptive Moving Average
+vola(src, len) =>
+    avgVol = ta.sma(volume, len)
+    volRatio = avgVol != 0 ? ((volume / avgVol) - 1) : 0
+    alpha = getAlphaNorm(len, volRatio)
+    adaptiveMA(src, len, alpha)
+
+// Fractal Roughness Moving Average: FRAMA via Range Ratio (Simplified Dimension Estimation)
+frma(src, len) =>
+    half = math.floor(len / 2)
+    rangeLong = ta.highest(src, len) - ta.lowest(src, len)
+    rangeShort = (ta.highest(src, half) - ta.lowest(src, half)) * 2
+    roughness = rangeLong != 0 ? rangeShort / rangeLong : 1
+    alpha = getAlphaNorm(len, roughness)
+    adaptiveMA(src, len, alpha)
+
+maCalc(src, len, maType) =>
+    switch maType
+        "ACMO"  => acmo(src, len),
+        "ARSI"  => arsi(src, len),
+        "VOLA"  => vola(src, len),
+        "FRMA"  => frma(src, len),
+
+maFunc(len) => maCalc(src, len, maType)
+
+ma1 = maFunc(len1)
+ma2 = maFunc(len2)
+ma3 = maFunc(len3)
+ma4 = numMAs > 3 ? maFunc(len4) : na
+ma5 = numMAs > 4 ? maFunc(len5) : na
+ma6 = numMAs > 5 ? maFunc(len6) : na
+
+maLast = switch numMAs
+    6 => ma6
+    5 => ma5
+    4 => ma4
+    => ma3
+
+trendColor = ma1 > maLast ? bullishColor : bearishColor 
+
+colorStep(i) =>
+    alphaStep = 100 * (colorCont / 15)
+    alpha = math.round(alphaStep * ((numMAs - i) / (numMAs - 1)))
+    color.new(trendColor, alpha)
+
+plot(ma1, offset=offset, color=colorStep(1), linewidth=1, title="MA 1")
+plot(ma2, offset=offset, color=colorStep(2), linewidth=1, title="MA 2")
+plot(ma3, offset=offset, color=colorStep(3), linewidth=1, title="MA 3")
+plot(ma4, offset=offset, color=colorStep(4), linewidth=1, title="MA 4")
+plot(ma5, offset=offset, color=colorStep(5), linewidth=1, title="MA 5")
+plot(ma6, offset=offset, color=colorStep(6), linewidth=1, title="MA 6")
+
+co = ta.crossover(ma1, maLast)
+cu = ta.crossunder(ma1, maLast)
+
+alertcondition(co, "Bullish 🐂")
+alertcondition(cu, "Bearish 🐻")
+alertcondition(co or cu, "🐂 Bulls ⚔️ Bears 🐻")
